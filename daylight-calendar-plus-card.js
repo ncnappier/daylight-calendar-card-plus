@@ -25,7 +25,15 @@ class DaylightPlus extends HTMLElement {
   try{
    await Promise.race([customElements.whenDefined('daylight-calendar-card'),new Promise((_,reject)=>setTimeout(()=>reject(Error('Load the original Daylight resource first')),10000))]);
    if(token!==this.generation)return;
-   const calendar=document.createElement('daylight-calendar-card');calendar.setConfig({...this.config.calendar,type:'custom:daylight-calendar-card'});this.calendar=calendar;main.append(calendar);if(this._hass)calendar.hass=this._hass;
+   const calendar=document.createElement('daylight-calendar-card');calendar.setConfig({...this.config.calendar,type:'custom:daylight-calendar-card'});this.calendar=calendar;
+   if(typeof calendar.showEventModal==='function'){
+    const original=calendar.showEventModal.bind(calendar);
+    calendar.showEventModal=(event,...args)=>{
+     const panel=this.panels.find(p=>p.type==='meal_planner'&&p.calendar_entities?.includes(event?.entityId));
+     return panel?this.editMeal(event,p):original(event,...args);
+    };
+   }
+   main.append(calendar);if(this._hass)calendar.hass=this._hass;
    main.addEventListener('dragover',e=>{if(this.dragRecipe&&this.dateFrom(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';}},true);
    main.addEventListener('drop',e=>{const date=this.dateFrom(e);if(!date||!this.dragRecipe)return;e.preventDefault();e.stopImmediatePropagation();const recipe=this.dragRecipe;this.dragRecipe=null;this.schedule(recipe,date);},true);
    main.addEventListener('click',e=>{const date=this.dateFrom(e);if(!date||!this.selected)return;e.preventDefault();e.stopImmediatePropagation();const recipe=this.selected;this.selected=null;this.schedule(recipe,date);},true);
@@ -49,13 +57,73 @@ class DaylightPlus extends HTMLElement {
   let seq=0,timer;
   const load=async()=>{const id=++seq;status.textContent='Loading recipes…';try{
    if(!this._hass)throw Error('Home Assistant not connected');if(!p.config_entry_id)throw Error('Set config_entry_id in the meal panel');
-   const reply=await this._hass.callWS({type:'call_service',domain:'mealie',service:'get_recipes',service_data:{config_entry_id:p.config_entry_id,search_terms:[search.value,category.value].filter(Boolean).join(' '),result_limit:100},return_response:true});
-   if(id!==seq||token!==this.panelGeneration)return;const response=reply?.response??reply;const payload=response?.recipes??response;const recipes=Array.isArray(payload)?payload:payload?.items;
+   const reply=await this._hass.callWS({type:'call_service',domain:'mealie',service:'get_recipes',service_data:{config_entry_id:p.config_entry_id,search_terms:search.value,result_limit:p.result_limit||100},return_response:true});
+   if(id!==seq||token!==this.panelGeneration)return;const response=reply?.response??reply;const payload=response?.recipes??response;let recipes=Array.isArray(payload)?payload:payload?.items;
    if(!Array.isArray(recipes))throw Error('Unexpected recipe response format; response keys: '+Object.keys(response||{}).join(', ')+'; recipe keys: '+Object.keys(payload||{}).join(', '));
+   const categoryNames=r=>{const a=r.recipe_category??r.recipeCategory??r.categories??r.recipe_categories;return Array.isArray(a)?a.map(c=>typeof c==='string'?c:c.name).filter(Boolean):null;};
+   const chosen=category.value;
+   if(chosen||!search.value){
+    const enriched=[];
+    for(let i=0;i<recipes.length;i+=6){
+     if(id!==seq||token!==this.panelGeneration)return;
+     enriched.push(...await Promise.all(recipes.slice(i,i+6).map(async r=>{
+      let names=categoryNames(r);
+      if(names===null){const res=await this._hass.callWS({type:'call_service',domain:'mealie',service:'get_recipe',service_data:{config_entry_id:p.config_entry_id,recipe_id:String(r.slug||r.id)},return_response:true});const d=res?.response??res;names=categoryNames(d.recipe??d);if(names===null)throw Error('Recipe category metadata unavailable');}
+      return {r,names};
+     })));
+    }
+    if(id!==seq||token!==this.panelGeneration)return;
+    const names=[...new Set([...(p.categories||[]),...enriched.flatMap(x=>x.names)])].sort((a,b)=>a.localeCompare(b));
+    category.replaceChildren(new Option('All categories',''),...names.map(n=>new Option(n,n)));category.value=chosen;
+    recipes=enriched.filter(x=>!chosen||x.names.some(n=>n.toLowerCase()===chosen.toLowerCase())).map(x=>x.r);
+   }
    list.replaceChildren();status.textContent=recipes.length+' recipes. Drag or select a recipe, then tap a date.';
    for(const recipe of recipes){if(!recipe.id&&!recipe.slug)continue;const b=el('button',recipe.name||recipe.slug||recipe.id);b.className='recipe';b.draggable=true;b.onclick=()=>{this.selected=recipe;status.textContent='Selected '+b.textContent+' — tap a calendar date';};b.ondragstart=e=>{this.dragRecipe=recipe;e.dataTransfer.setData('text/plain',recipe.id||recipe.slug);e.dataTransfer.effectAllowed='copy';};b.ondragend=()=>{this.dragRecipe=null;};list.append(b);}
   }catch(e){if(id===seq&&token===this.panelGeneration)status.textContent=String(e.message||e);}};
   search.oninput=()=>{clearTimeout(timer);timer=setTimeout(load,500);};category.onchange=load;const refresh=el('button','Refresh recipes');refresh.onclick=load;controls.append(refresh);load();
+ }
+ async editMeal(event,p){
+  if(this.mealDialog?.open)return;
+  const dialog=el('dialog');this.mealDialog=dialog;
+  dialog.style.cssText='background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:14px;padding:20px;width:min(420px,85vw)';
+  const title=el('h3',event.summary||'Scheduled meal'),status=el('div','Loading scheduled meals…'),close=el('button','Close');
+  close.onclick=()=>dialog.close();dialog.append(title,status,close);this.shadowRoot.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
+  const call=async(service,data,response=true)=>{const reply=await this._hass.callWS({type:'call_service',domain:'mealie',service,service_data:{config_entry_id:p.config_entry_id,...data},...(response?{return_response:true}:{})});return reply?.response??reply;};
+  try{
+   const raw=event.start?.date??event.start?.dateTime??event.start;
+   const date=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw:localDate(raw);
+   const result=await call('get_mealplan',{start_date:date,end_date:date});
+   const entityType=p.calendar_meal_types?.[event.entityId]??types.find(t=>event.entityId.endsWith('_'+t));
+   if(!entityType)throw Error('Configure calendar_meal_types for '+event.entityId);
+   const matches=(result.mealplan||[]).filter(m=>String(m.entry_type??m.entryType).toLowerCase()===entityType&&(m.recipe?.name??m.title??'No recipe')===event.summary);
+   if(!matches.length)throw Error('No matching Mealie meal plan found');
+   const picker=el('select');picker.append(new Option('Select meal entry',''));for(const m of matches)picker.append(new Option((m.recipe?.name??m.title)+' — ID '+m.id,String(m.id)));
+   if(matches.length===1)picker.value=String(matches[0].id);
+   const dateInput=el('input');dateInput.type='date';dateInput.value=date;
+   const type=el('select');for(const t of types)type.append(new Option(t,t));type.value=entityType;
+   const save=el('button','Save changes'),remove=el('button','Remove meal'),controls=el('div');controls.className='controls';controls.append(picker,dateInput,type,save,remove);dialog.insertBefore(controls,close);
+   status.textContent=matches.length>1?'Multiple matching meals: choose the exact meal ID.':'Edit date or meal type.';
+   const mutate=async(del)=>{
+    const m=matches.find(x=>String(x.id)===picker.value);if(!m||m.id==null){status.textContent='Select a valid meal entry';return;}
+    if(del&&!window.confirm('Remove this scheduled meal?'))return;
+    if(!del&&(!dateInput.value||!type.value)){status.textContent='Date and meal type required';return;}
+    save.disabled=remove.disabled=close.disabled=true;
+    try{
+     if(del)await call('delete_mealplan',{mealplan_id:m.id},false);
+     else{
+      let rid=m.recipe_id??m.recipeId??m.recipe?.id??m.recipe?.recipe_id;
+      if(m.recipe&&!rid){const d=await call('get_recipe',{recipe_id:m.recipe.slug});rid=d.recipe?.id??d.recipe?.recipe_id??d.recipe?.recipeId;}
+      if(m.recipe&&!rid)throw Error('Cannot resolve recipe UUID');
+      await call('update_mealplan',{mealplan_id:m.id,date:dateInput.value,entry_type:type.value,...(rid?{recipe_id:String(rid)}:{note_title:m.title||event.summary,note_text:m.description||''})});
+     }
+     status.textContent='Meal saved. Refreshing calendar…';
+     save.disabled=remove.disabled=true;
+     try{if(p.calendar_entities?.length)await this._hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch(e){console.warn(e);}
+     try{await this.calendar.updateEvents({preserveScroll:true,renderAfterFetch:true});const cal=this.calendar;setTimeout(()=>{if(this.isConnected&&this.calendar===cal)cal.updateEvents({preserveScroll:true,renderAfterFetch:true}).catch(console.warn);},2500);dialog.close();}catch(e){status.textContent='Meal saved; calendar refresh failed: '+e.message;}
+    }catch(e){status.textContent=String(e.message||e);save.disabled=remove.disabled=false;}finally{close.disabled=false;}
+   };
+   save.onclick=()=>mutate(false);remove.onclick=()=>mutate(true);
+  }catch(e){status.textContent=String(e.message||e);}
  }
  async schedule(recipe,date){
   if(this.saving)return;
