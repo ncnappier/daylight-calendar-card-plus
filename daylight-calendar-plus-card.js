@@ -26,13 +26,27 @@ class DaylightPlus extends HTMLElement {
    await Promise.race([customElements.whenDefined('daylight-calendar-card'),new Promise((_,reject)=>setTimeout(()=>reject(Error('Load the original Daylight resource first')),10000))]);
    if(token!==this.generation)return;
    const calendar=document.createElement('daylight-calendar-card');calendar.setConfig({...this.config.calendar,type:'custom:daylight-calendar-card'});this.calendar=calendar;
+   const mealPanelFor=event=>{
+    const entity=event?.entityId??event?.entity_id??event?.calendarId;
+    if(typeof entity!=='string')return null;
+    return this.panels.find(p=>p.type==='meal_planner'&&(p.calendar_entities?.includes(entity)||Object.hasOwn(p.calendar_meal_types||{},entity)))||
+     (/^calendar\.mealie(?:_|$)/i.test(entity)&&this.panels.filter(p=>p.type==='meal_planner').length===1?this.panels.find(p=>p.type==='meal_planner'):null);
+   };
+   const openMeal=(event,p)=>this.editMeal({...event,entityId:event.entityId??event.entity_id??event.calendarId},p);
    if(typeof calendar.showEventModal==='function'){
     const original=calendar.showEventModal.bind(calendar);
-    calendar.showEventModal=(event,...args)=>{
-     const panel=this.panels.find(p=>p.type==='meal_planner'&&p.calendar_entities?.includes(event?.entityId));
-     return panel?this.editMeal(event,p):original(event,...args);
-    };
+    calendar.showEventModal=(event,...args)=>{const p=mealPanelFor(event);return p?openMeal(event,p):original(event,...args);};
    }
+   const intercept=e=>{
+    if(this.selected||this.dragRecipe)return;
+    const node=e.composedPath().find(n=>n?.getAttribute?.('data-event'));
+    if(!node)return;
+    let event;try{event=JSON.parse(node.getAttribute('data-event'));}catch{return;}
+    const p=mealPanelFor(event);if(!p)return;
+    e.preventDefault();e.stopImmediatePropagation();openMeal(event,p);
+   };
+   main.addEventListener('click',intercept,true);
+   main.addEventListener('dblclick',intercept,true);
    main.append(calendar);if(this._hass)calendar.hass=this._hass;
    main.addEventListener('dragover',e=>{if(this.dragRecipe&&this.dateFrom(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';}},true);
    main.addEventListener('drop',e=>{const date=this.dateFrom(e);if(!date||!this.dragRecipe)return;e.preventDefault();e.stopImmediatePropagation();const recipe=this.dragRecipe;this.dragRecipe=null;this.schedule(recipe,date);},true);
@@ -51,8 +65,8 @@ class DaylightPlus extends HTMLElement {
    try{const helpers=await window.loadCardHelpers();if(token!==this.panelGeneration)return;for(const cfg of p.cards||[]){const card=helpers.createCardElement(cfg);this.childrenCards.push(card);if(this._hass)card.hass=this._hass;holder.append(card);}}catch(e){holder.textContent=e.message;}return;
   }
   if(p.type!=='meal_planner'){this.aside.textContent='Unsupported panel type';return;}
-  this.mealPanel=p;const controls=el('div');controls.className='controls';const search=el('input');search.placeholder='Search recipes';search.type='search';const category=el('select');category.append(new Option('All categories',''));for(const c of p.categories||[])category.append(new Option(c,c));
-  const meal=el('select');for(const t of types)meal.append(new Option(t,t));meal.value=types.includes(p.default_meal_type)?p.default_meal_type:'dinner';this.mealType=meal;controls.append(search,category,meal);
+  this.mealPanel=p;const controls=el('div');controls.className='controls';const search=el('input');search.placeholder='Search recipes';search.type='search';const category=el('select');category.append(new Option('All categories',''));category.setAttribute('aria-label','Mealie category');
+  const meal=el('select');for(const t of types)meal.append(new Option(t,t));meal.value=types.includes(p.default_meal_type)?p.default_meal_type:'dinner';this.mealType=meal;controls.append(search,category);
   const status=el('div');status.className='status';this.status=status;const list=el('div');this.aside.append(controls,status,list);
   let seq=0,timer;
   const load=async()=>{const id=++seq;status.textContent='Loading recipes…';try{
@@ -73,8 +87,8 @@ class DaylightPlus extends HTMLElement {
      })));
     }
     if(id!==seq||token!==this.panelGeneration)return;
-    const names=[...new Set([...(p.categories||[]),...enriched.flatMap(x=>x.names)])].sort((a,b)=>a.localeCompare(b));
-    category.replaceChildren(new Option('All categories',''),...names.map(n=>new Option(n,n)));category.value=chosen;
+    const names=[...new Set(enriched.flatMap(x=>x.names))].sort((a,b)=>a.localeCompare(b));
+    category.replaceChildren(new Option('All categories',''),...names.map(n=>new Option(n,n)));if(chosen&&!names.includes(chosen))category.append(new Option(chosen,chosen));category.value=chosen;
     recipes=enriched.filter(x=>!chosen||x.names.some(n=>n.toLowerCase()===chosen.toLowerCase())).map(x=>x.r);
    }
    list.replaceChildren();status.textContent=recipes.length+' recipes. Drag or select a recipe, then tap a date.';
