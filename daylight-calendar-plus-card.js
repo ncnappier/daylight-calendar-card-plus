@@ -19,7 +19,7 @@ class DaylightPlus extends HTMLElement {
   const layout=el('div');layout.className='layout';layout.style.flexDirection=this.side.position==='left'?'row-reverse':'row';this.layout=layout;
   const main=el('div');main.className='calendar';const aside=el('aside');aside.className='side';this.aside=aside;
   aside.style.width=Math.max(20,Math.min(50,parseFloat(this.side.width)||30))+'%';
-  layout.append(main,aside);this.shadowRoot.append(css,toolbar,layout);
+  layout.append(main,aside);this.shadowRoot.append(css,toolbar,layout);const debug=el('div','Daylight Plus r9 | Calendar clicks: 0 | Waiting for calendar');debug.className='status';toolbar.append(debug);let clicks=0;
   for(const p of this.panels){const b=el('button',p.title||p.id);b.onclick=()=>{this.active=p.id;this.showPanel();};b.dataset.panel=p.id;toolbar.append(b);}
   const hide=el('button','Hide sidebar');hide.onclick=()=>{this.active=null;this.showPanel();};toolbar.append(hide);
   try{
@@ -36,17 +36,18 @@ class DaylightPlus extends HTMLElement {
    const route=event=>{
     const sources=event?.sourceEvents?.length?event.sourceEvents:[event];
     const matches=sources.map(e=>({e,p:mealPanelFor(e)})).filter(x=>x.p);
-    if(matches.length===1&&sources.length===1){const {e,p}=matches[0];this.editMeal({...e,entityId:entityOf(e)},p);return true;}
+    if(matches.length===1&&sources.length===1){const {e,p}=matches[0];debug.textContent='Daylight Plus r9 | Calendar clicks: '+clicks+' | Matched '+entityOf(e);this.editMeal({...e,entityId:entityOf(e)},p).catch(err=>{debug.textContent='Daylight Plus r9 | Editor error: '+String(err.message||err);});return true;}
     const diagnostic='Event: '+String(event?.summary||'')+' | Calendar: '+String(entityOf(event)||'unknown')+' | Sources: '+sources.map(e=>String(entityOf(e)||'unknown')).join(', ')+' | Configured meal calendars: '+this.panels.filter(p=>p.type==='meal_planner').flatMap(p=>[...(p.calendar_entities||[]),...Object.keys(p.calendar_meal_types||{})]).join(', ');
-    this.eventDiagnostic.textContent=diagnostic;console.info('Daylight Plus event routing',diagnostic);
+    this.eventDiagnostic.textContent='Daylight Plus r9 | Calendar clicks: '+clicks+' | '+diagnostic;console.info('Daylight Plus event routing',diagnostic);
     return false;
    };
-   this.eventDiagnostic=el('div');this.eventDiagnostic.className='status';this.shadowRoot.append(this.eventDiagnostic);
+   this.eventDiagnostic=debug;debug.textContent='Daylight Plus r9 | Calendar clicks: 0 | Editor hook: '+typeof calendar.showEventModal;
    if(typeof calendar.showEventModal==='function'){
     const original=calendar.showEventModal.bind(calendar);
     calendar.showEventModal=(event,...args)=>{if(!route(event))return original(event,...args);};
    }
    const intercept=e=>{
+    debug.textContent='Daylight Plus r9 | Calendar clicks: '+(++clicks)+' | '+e.type+' | Path: '+e.composedPath().map(n=>n?.tagName||n?.nodeName||'').filter(Boolean).slice(0,12).join(' > ');
     const node=e.composedPath().find(n=>n?.getAttribute?.('data-event'));
     if(!node)return;
     let event;try{event=JSON.parse(node.getAttribute('data-event'));}catch{return;}
