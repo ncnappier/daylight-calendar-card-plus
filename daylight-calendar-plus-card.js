@@ -26,24 +26,31 @@ class DaylightPlus extends HTMLElement {
    await Promise.race([customElements.whenDefined('daylight-calendar-card'),new Promise((_,reject)=>setTimeout(()=>reject(Error('Load the original Daylight resource first')),10000))]);
    if(token!==this.generation)return;
    const calendar=document.createElement('daylight-calendar-card');calendar.setConfig({...this.config.calendar,type:'custom:daylight-calendar-card'});this.calendar=calendar;
+   const entityOf=e=>e?.entityId??e?.entity_id??e?.calendarId??e?.calendar_id;
    const mealPanelFor=event=>{
-    const entity=event?.entityId??event?.entity_id??event?.calendarId;
+    const entity=entityOf(event);
     if(typeof entity!=='string')return null;
     return this.panels.find(p=>p.type==='meal_planner'&&(p.calendar_entities?.includes(entity)||Object.hasOwn(p.calendar_meal_types||{},entity)))||
      (/^calendar\.mealie(?:_|$)/i.test(entity)&&this.panels.filter(p=>p.type==='meal_planner').length===1?this.panels.find(p=>p.type==='meal_planner'):null);
    };
-   const openMeal=(event,p)=>this.editMeal({...event,entityId:event.entityId??event.entity_id??event.calendarId},p);
+   const route=event=>{
+    const sources=event?.sourceEvents?.length?event.sourceEvents:[event];
+    const matches=sources.map(e=>({e,p:mealPanelFor(e)})).filter(x=>x.p);
+    if(matches.length===1&&sources.length===1){const {e,p}=matches[0];this.editMeal({...e,entityId:entityOf(e)},p);return true;}
+    const diagnostic='Event: '+String(event?.summary||'')+' | Calendar: '+String(entityOf(event)||'unknown')+' | Sources: '+sources.map(e=>String(entityOf(e)||'unknown')).join(', ')+' | Configured meal calendars: '+this.panels.filter(p=>p.type==='meal_planner').flatMap(p=>[...(p.calendar_entities||[]),...Object.keys(p.calendar_meal_types||{})]).join(', ');
+    this.eventDiagnostic.textContent=diagnostic;console.info('Daylight Plus event routing',diagnostic);
+    return false;
+   };
+   this.eventDiagnostic=el('div');this.eventDiagnostic.className='status';this.shadowRoot.append(this.eventDiagnostic);
    if(typeof calendar.showEventModal==='function'){
     const original=calendar.showEventModal.bind(calendar);
-    calendar.showEventModal=(event,...args)=>{const p=mealPanelFor(event);return p?openMeal(event,p):original(event,...args);};
+    calendar.showEventModal=(event,...args)=>{if(!route(event))return original(event,...args);};
    }
    const intercept=e=>{
-    if(this.selected||this.dragRecipe)return;
     const node=e.composedPath().find(n=>n?.getAttribute?.('data-event'));
     if(!node)return;
     let event;try{event=JSON.parse(node.getAttribute('data-event'));}catch{return;}
-    const p=mealPanelFor(event);if(!p)return;
-    e.preventDefault();e.stopImmediatePropagation();openMeal(event,p);
+    if(route(event)){this.selected=null;this.dragRecipe=null;e.preventDefault();e.stopImmediatePropagation();}
    };
    main.addEventListener('click',intercept,true);
    main.addEventListener('dblclick',intercept,true);
