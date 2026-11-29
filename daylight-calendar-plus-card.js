@@ -108,7 +108,7 @@ class DaylightPlus extends HTMLElement {
     recipes=enriched.filter(x=>!chosen||x.names.some(n=>n.toLowerCase()===chosen.toLowerCase())).map(x=>x.r);
    }
    list.replaceChildren();status.textContent=recipes.length+' recipes. Drag or select a recipe, then tap a date.';
-   for(const recipe of recipes){if(!recipe.id&&!recipe.slug)continue;const b=el('button',recipe.name||recipe.slug||recipe.id);b.className='recipe';b.draggable=true;b.onclick=()=>{this.selected=recipe;status.textContent='Selected '+b.textContent+' — tap a calendar date';};b.ondragstart=e=>{this.dragRecipe=recipe;e.dataTransfer.setData('text/plain',recipe.id||recipe.slug);e.dataTransfer.effectAllowed='copy';};b.ondragend=()=>{this.dragRecipe=null;};const row=el('div');row.className='recipe-row';const img=this.recipeImage(recipe,p);if(img)b.prepend(img);const info=el('button','ⓘ');info.title='Recipe details';info.setAttribute('aria-label','Details for '+recipe.name);info.onclick=()=>this.recipeDetails(recipe,p);row.append(b,info);list.append(row);}
+   for(const recipe of recipes){if(!recipe.id&&!recipe.slug)continue;const b=el('button',recipe.name||recipe.slug||recipe.id);b.className='recipe';b.draggable=true;b.onclick=()=>{this.selected=recipe;status.textContent='Selected '+b.textContent+' — tap a calendar date';};b.ondragstart=e=>{this.dragRecipe=recipe;e.dataTransfer.setData('text/plain',recipe.id||recipe.slug);e.dataTransfer.effectAllowed='copy';};b.ondragend=()=>{this.dragRecipe=null;};const row=el('div');row.className='recipe-row';const img=this.recipeImage(recipe,p);if(img)b.prepend(img);else if(p.mealie_url&&recipe.slug){this._hass.callWS({type:'call_service',domain:'mealie',service:'get_recipe',service_data:{config_entry_id:p.config_entry_id,recipe_id:recipe.slug},return_response:true}).then(res=>{const d=res?.response??res;const photo=this.recipeImage(d.recipe??d,p);if(photo&&b.isConnected)b.prepend(photo);}).catch(()=>{});}const info=el('button','ⓘ');info.title='Recipe details';info.setAttribute('aria-label','Details for '+recipe.name);info.onclick=()=>this.recipeDetails(recipe,p);row.append(b,info);list.append(row);}
   }catch(e){if(id===seq&&token===this.panelGeneration)status.textContent=String(e.message||e);}};
   search.oninput=()=>{clearTimeout(timer);timer=setTimeout(load,500);};category.onchange=load;const refresh=el('button','Refresh recipes');refresh.onclick=load;controls.append(refresh);load();
  }
@@ -134,7 +134,7 @@ class DaylightPlus extends HTMLElement {
    const raw=event.start?.date??event.start?.dateTime??event.start;
    const date=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw:localDate(raw);
    const result=await call('get_mealplan',{start_date:date,end_date:date});
-   const entityType=p.calendar_meal_types?.[event.entityId]??types.find(t=>new RegExp('_'+t+'(?:_\\d+)?;
+   const entityType=p.calendar_meal_types?.[event.entityId]??types.find(t=>event.entityId.replace(/_\d+$/,'').endsWith('_'+t));
    if(!entityType)throw Error('Configure calendar_meal_types for '+event.entityId);
    const matches=(result.mealplan||[]).filter(m=>String(m.entry_type??m.entryType).toLowerCase()===entityType&&(m.recipe?.name??m.title??'No recipe')===event.summary);
    if(!matches.length)throw Error('No matching Mealie meal plan found');
