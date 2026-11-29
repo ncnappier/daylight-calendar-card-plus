@@ -50,8 +50,8 @@ class DaylightPlus extends HTMLElement {
   const load=async()=>{const id=++seq;status.textContent='Loading recipes…';try{
    if(!this._hass)throw Error('Home Assistant not connected');if(!p.config_entry_id)throw Error('Set config_entry_id in the meal panel');
    const reply=await this._hass.callWS({type:'call_service',domain:'mealie',service:'get_recipes',service_data:{config_entry_id:p.config_entry_id,search_terms:[search.value,category.value].filter(Boolean).join(' '),result_limit:100},return_response:true});
-   if(id!==seq||token!==this.panelGeneration)return;const response=reply.response;const recipes=Array.isArray(response)?response:response?.recipes;
-   if(!Array.isArray(recipes))throw Error('Unexpected recipe response format');
+   if(id!==seq||token!==this.panelGeneration)return;const response=reply?.response??reply;const payload=response?.recipes??response;const recipes=Array.isArray(payload)?payload:payload?.items;
+   if(!Array.isArray(recipes))throw Error('Unexpected recipe response format; response keys: '+Object.keys(response||{}).join(', ')+'; recipe keys: '+Object.keys(payload||{}).join(', '));
    list.replaceChildren();status.textContent=recipes.length+' recipes. Drag or select a recipe, then tap a date.';
    for(const recipe of recipes){if(!recipe.id&&!recipe.slug)continue;const b=el('button',recipe.name||recipe.slug||recipe.id);b.className='recipe';b.draggable=true;b.onclick=()=>{this.selected=recipe;status.textContent='Selected '+b.textContent+' — tap a calendar date';};b.ondragstart=e=>{this.dragRecipe=recipe;e.dataTransfer.setData('text/plain',recipe.id||recipe.slug);e.dataTransfer.effectAllowed='copy';};b.ondragend=()=>{this.dragRecipe=null;};list.append(b);}
   }catch(e){if(id===seq&&token===this.panelGeneration)status.textContent=String(e.message||e);}};
