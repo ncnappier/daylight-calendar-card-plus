@@ -58,9 +58,29 @@ class DaylightPlus extends HTMLElement {
   search.oninput=()=>{clearTimeout(timer);timer=setTimeout(load,500);};category.onchange=load;const refresh=el('button','Refresh recipes');refresh.onclick=load;controls.append(refresh);load();
  }
  async schedule(recipe,date){
-  if(this.saving)return;const p=this.mealPanel,status=this.status;this.saving=true;
-  try{status.textContent='Scheduling '+(recipe.name||recipe.slug)+'…';await this._hass.callWS({type:'call_service',domain:'mealie',service:'set_mealplan',service_data:{config_entry_id:p.config_entry_id,date,entry_type:this.mealType.value,recipe_id:String(recipe.slug||recipe.id).trim()},return_response:true});status.textContent='Scheduled for '+date+'. Calendar updates on its next refresh.';if(p.calendar_entities?.length)try{await this._hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch{}}
-  catch(e){status.textContent='Scheduling failed: '+String(e.message||e)+'\nDate: '+date+' | Meal: '+this.mealType.value+' | Recipe: '+String(recipe.slug||recipe.id).trim()+' | ID: '+String(recipe.id||'');}finally{this.saving=false;}
+  if(this.saving)return;
+  const p=this.mealPanel,status=this.status,mealType=this.mealType.value,hass=this._hass;
+  let stage='recipe lookup',recipeId='';
+  this.saving=true;
+  try{
+   status.textContent='Resolving '+(recipe.name||recipe.slug)+'…';
+   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+   const candidates=r=>[r?.id,r?.recipe_id,r?.recipeId,r?.uuid].filter(x=>typeof x==='string').find(x=>uuid.test(x.trim()))?.trim();
+   recipeId=candidates(recipe);
+   if(!recipeId){
+    const reply=await hass.callWS({type:'call_service',domain:'mealie',service:'get_recipe',service_data:{config_entry_id:p.config_entry_id,recipe_id:String(recipe.slug||recipe.id).trim()},return_response:true});
+    const response=reply?.response??reply;
+    const detail=response?.recipe??response;
+    recipeId=candidates(detail);
+    if(!recipeId)throw Error('Recipe details did not contain a UUID. Fields: '+Object.keys(detail||{}).join(', '));
+   }
+   stage='meal creation';
+   status.textContent='Scheduling '+(recipe.name||recipe.slug)+'…';
+   await hass.callWS({type:'call_service',domain:'mealie',service:'set_mealplan',service_data:{config_entry_id:p.config_entry_id,date,entry_type:mealType,recipe_id:recipeId},return_response:true});
+   status.textContent='Scheduled for '+date+'. Calendar updates on its next refresh.';
+   if(p.calendar_entities?.length)try{await hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch{}
+  }catch(e){status.textContent='Scheduling failed ('+stage+'): '+String(e.message||e)+'\nDate: '+date+' | Meal: '+mealType+' | Recipe: '+String(recipe.slug||recipe.id||'')+' | UUID: '+(recipeId||'not resolved');}
+  finally{this.saving=false;}
  }
 }
 if(!customElements.get('daylight-calendar-plus-card')){customElements.define('daylight-calendar-plus-card',DaylightPlus);window.customCards=window.customCards||[];window.customCards.push({type:'daylight-calendar-plus-card',name:'Daylight Calendar Plus',description:'Daylight with configurable sidebar panels',preview:false});}
