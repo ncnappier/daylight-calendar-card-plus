@@ -7,21 +7,28 @@ class DaylightPlus extends HTMLElement {
  setConfig(c){
   if(!c.calendar)throw Error('calendar configuration is required');
   this.config=c;this.side=c.sidebar||{};this.panels=this.side.panels||[];this.active=this.side.default_panel||this.panels[0]?.id;
-  this.mount();
+  this.storageKey='daylight-plus:'+location.pathname+':'+(c.persistence_key||JSON.stringify(c.calendar.entities||[]));try{const saved=JSON.parse(localStorage.getItem(this.storageKey)||'{}');if(this.side.remember!==false){if(saved.active===null||this.panels.some(p=>p.id===saved.active))this.active=saved.active;this.savedWidth=saved.width;}}catch{}this.mount();
  }
  set hass(h){this._hass=h;if(this.calendar)this.calendar.hass=h;for(const card of this.childrenCards||[])card.hass=h;}
  getCardSize(){return 6;}
+ persist(){if(this.side.remember===false)return;try{localStorage.setItem(this.storageKey,JSON.stringify({active:this.active,width:parseFloat(this.aside.style.width)}));}catch{}}
+ static getConfigElement(){return document.createElement('daylight-plus-editor');}
  static getStubConfig(){return {calendar:{entities:[]},sidebar:{position:'right',panels:[]}};}
  async mount(){
   const token=++this.generation;this.shadowRoot.replaceChildren();
-  const css=el('style');css.textContent=':host{display:block}.layout{display:flex;gap:12px;align-items:stretch}.calendar{flex:1;min-width:0}.side{min-width:0;box-sizing:border-box;padding:12px;overflow:auto;max-height:85vh;background:var(--card-background-color);border-radius:12px}.toolbar,.controls{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}button,input,select{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px;max-width:100%}button{cursor:pointer}button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}.recipe{display:block;width:100%;text-align:left;margin:5px 0;touch-action:pan-y}.status{font-size:12px;white-space:pre-wrap}.cards{display:grid;gap:8px}@media(max-width:650px){.layout{flex-direction:column!important}.side{width:100%!important;max-height:55vh}}';
+  const css=el('style');css.textContent=':host{display:block}.layout{display:flex;gap:12px;align-items:stretch}.calendar{flex:1;min-width:0}.side{min-width:0;box-sizing:border-box;padding:12px;overflow:auto;max-height:85vh;background:var(--card-background-color);border-radius:12px}.toolbar,.controls{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}button,input,select{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px;max-width:100%}button{cursor:pointer}button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}.recipe{display:block;width:100%;text-align:left;margin:5px 0;touch-action:pan-y}.status{font-size:12px;white-space:pre-wrap}.cards{display:grid;gap:8px}.resize-divider{width:8px;flex:none;cursor:col-resize;touch-action:none;background:var(--divider-color);border-radius:5px}.recipe-row{display:flex;align-items:center;gap:6px}.recipe-row .recipe{flex:1;display:flex;align-items:center;gap:8px}.recipe img{width:48px;height:48px;object-fit:cover;border-radius:6px}@media(max-width:650px){.resize-divider{display:none!important}}@media(max-width:650px){.layout{flex-direction:column!important}.side{width:100%!important;max-height:55vh}}';
   const toolbar=el('div');toolbar.className='toolbar';this.toolbar=toolbar;
   const layout=el('div');layout.className='layout';layout.style.flexDirection=this.side.position==='left'?'row-reverse':'row';this.layout=layout;
   const main=el('div');main.className='calendar';const aside=el('aside');aside.className='side';this.aside=aside;
-  aside.style.width=Math.max(20,Math.min(50,parseFloat(this.side.width)||30))+'%';
-  layout.append(main,aside);this.shadowRoot.append(css,toolbar,layout);const debug=el('div','Daylight Plus r10 | Calendar clicks: 0 | Waiting for calendar');debug.className='status';toolbar.append(debug);let clicks=0;
-  for(const p of this.panels){const b=el('button',p.title||p.id);b.onclick=()=>{this.active=p.id;this.showPanel();};b.dataset.panel=p.id;toolbar.append(b);}
-  const hide=el('button','Hide sidebar');hide.onclick=()=>{this.active=null;this.showPanel();};toolbar.append(hide);
+  aside.style.width=Math.max(20,Math.min(50,this.savedWidth||parseFloat(this.side.width)||30))+'%';
+  const divider=el('div');divider.className='resize-divider';divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-label','Resize sidebar');divider.setAttribute('aria-orientation','vertical');this.divider=divider;
+  const resize=w=>{aside.style.width=Math.max(20,Math.min(50,w))+'%';this.persist();};
+  divider.onpointerdown=e=>{divider.setPointerCapture(e.pointerId);e.preventDefault();};
+  divider.onpointermove=e=>{if(!divider.hasPointerCapture(e.pointerId))return;const rect=layout.getBoundingClientRect();resize(100*(this.side.position==='left'?e.clientX-rect.left:rect.right-e.clientX)/rect.width);};
+  divider.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();resize(parseFloat(aside.style.width)+(e.key==='ArrowRight'?1:-1)*(this.side.position==='left'?1:-1)*2);}};
+  layout.append(main,divider,aside);this.shadowRoot.append(css,toolbar,layout);
+  for(const p of this.panels){const b=el('button',p.title||p.id);b.onclick=()=>{this.active=p.id;this.persist();this.showPanel();};b.dataset.panel=p.id;toolbar.append(b);}
+  const hide=el('button','Hide sidebar');hide.onclick=()=>{this.active=null;this.persist();this.showPanel();};toolbar.append(hide);
   try{
    await Promise.race([customElements.whenDefined('daylight-calendar-card'),new Promise((_,reject)=>setTimeout(()=>reject(Error('Load the original Daylight resource first')),10000))]);
    if(token!==this.generation)return;
@@ -31,23 +38,19 @@ class DaylightPlus extends HTMLElement {
     const entity=entityOf(event);
     if(typeof entity!=='string')return null;
     return this.panels.find(p=>p.type==='meal_planner'&&(p.calendar_entities?.includes(entity)||Object.hasOwn(p.calendar_meal_types||{},entity)))||
-     (/^calendar\.mealie(?:_|$)/i.test(entity)&&this.panels.filter(p=>p.type==='meal_planner').length===1?this.panels.find(p=>p.type==='meal_planner'):null);
+     (/^calendar\.(?:[a-z0-9_]+_)?mealie_(?:breakfast|lunch|dinner|side|dessert|snack|drink)(?:_\d+)?$/i.test(entity)&&this.panels.filter(p=>p.type==='meal_planner').length===1?this.panels.find(p=>p.type==='meal_planner'):null);
    };
    const route=event=>{
     const sources=event?.sourceEvents?.length?event.sourceEvents:[event];
     const matches=sources.map(e=>({e,p:mealPanelFor(e)})).filter(x=>x.p);
-    if(matches.length===1&&sources.length===1){const {e,p}=matches[0];debug.textContent='Daylight Plus r10 | Calendar clicks: '+clicks+' | Matched '+entityOf(e);this.editMeal({...e,entityId:entityOf(e)},p).catch(err=>{debug.textContent='Daylight Plus r10 | Editor error: '+String(err.message||err);});return true;}
-    const diagnostic='Event: '+String(event?.summary||'')+' | Calendar: '+String(entityOf(event)||'unknown')+' | Sources: '+sources.map(e=>String(entityOf(e)||'unknown')).join(', ')+' | Configured meal calendars: '+this.panels.filter(p=>p.type==='meal_planner').flatMap(p=>[...(p.calendar_entities||[]),...Object.keys(p.calendar_meal_types||{})]).join(', ');
-    this.eventDiagnostic.textContent='Daylight Plus r10 | Calendar clicks: '+clicks+' | '+diagnostic;console.info('Daylight Plus event routing',diagnostic);
+    if(matches.length===1&&sources.length===1){const {e,p}=matches[0];this.editMeal({...e,entityId:entityOf(e)},p).catch(err=>console.error('Daylight Plus',err));return true;}
     return false;
    };
-   this.eventDiagnostic=debug;debug.textContent='Daylight Plus r10 | Calendar clicks: 0 | Editor hook: '+typeof calendar.showEventModal;
    if(typeof calendar.showEventModal==='function'){
     const original=calendar.showEventModal.bind(calendar);
     calendar.showEventModal=(event,...args)=>{if(!route(event))return original(event,...args);};
    }
    const intercept=e=>{
-    debug.textContent='Daylight Plus r10 | Calendar clicks: '+(++clicks)+' | '+e.type+' | Path: '+e.composedPath().map(n=>n?.tagName||n?.nodeName||'').filter(Boolean).slice(0,12).join(' > ');
     const node=e.composedPath().find(n=>n?.getAttribute?.('data-event'));
     if(!node)return;
     let event;try{event=JSON.parse(node.getAttribute('data-event'));}catch{return;}
@@ -56,8 +59,13 @@ class DaylightPlus extends HTMLElement {
    main.addEventListener('click',intercept,true);
    main.addEventListener('dblclick',intercept,true);
    main.append(calendar);if(this._hass)calendar.hass=this._hass;
-   main.addEventListener('dragover',e=>{if(this.dragRecipe&&this.dateFrom(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';}},true);
-   main.addEventListener('drop',e=>{const date=this.dateFrom(e);if(!date||!this.dragRecipe)return;e.preventDefault();e.stopImmediatePropagation();const recipe=this.dragRecipe;this.dragRecipe=null;this.schedule(recipe,date);},true);
+   const parseNode=n=>{try{return JSON.parse(n.getAttribute('data-event'));}catch{return null;}};
+   const mark=()=>{const root=calendar._root||calendar.shadowRoot||calendar;for(const n of root.querySelectorAll('[data-event]')){const ev=parseNode(n);if(ev&&!ev.sourceEvents?.length&&mealPanelFor(ev))n.draggable=true;}};
+   const root=calendar._root||calendar.shadowRoot||calendar;this.dragObserver?.disconnect();this.dragObserver=new MutationObserver(mark);this.dragObserver.observe(root,{childList:true,subtree:true});mark();
+   main.addEventListener('dragstart',e=>{const n=e.composedPath().find(n=>n?.getAttribute?.('data-event'));const ev=n&&parseNode(n);const p=ev&&!ev.sourceEvents?.length&&mealPanelFor(ev);if(!p)return;this.dragMeal={event:{...ev,entityId:entityOf(ev)},p};e.dataTransfer.setData('text/plain',ev.summary||'Meal');e.dataTransfer.effectAllowed='move';e.stopPropagation();},true);
+   main.addEventListener('dragend',()=>{this.dragMeal=null;},true);
+   main.addEventListener('dragover',e=>{if((this.dragRecipe||this.dragMeal)&&this.dateFrom(e)){e.preventDefault();e.dataTransfer.dropEffect=this.dragMeal?'move':'copy';}},true);
+   main.addEventListener('drop',e=>{const date=this.dateFrom(e);if(!date||(!this.dragRecipe&&!this.dragMeal))return;if(this.dragMeal){e.preventDefault();e.stopImmediatePropagation();const {event,p}=this.dragMeal;this.dragMeal=null;this.editMeal(event,p,date);return;}e.preventDefault();e.stopImmediatePropagation();const recipe=this.dragRecipe;this.dragRecipe=null;this.schedule(recipe,date);},true);
    main.addEventListener('click',e=>{const date=this.dateFrom(e);if(!date||!this.selected)return;e.preventDefault();e.stopImmediatePropagation();const recipe=this.selected;this.selected=null;this.schedule(recipe,date);},true);
   }catch(e){main.textContent=e.message;}
   if(token===this.generation)this.showPanel();
@@ -67,7 +75,7 @@ class DaylightPlus extends HTMLElement {
   const token=(this.panelGeneration||0)+1;this.panelGeneration=token;this.selected=null;this.dragRecipe=null;this.childrenCards=[];this.aside.replaceChildren();
   const p=this.panels.find(x=>x.id===this.active);this.aside.hidden=!p||this.side.enabled===false;this.aside.style.display=this.aside.hidden?'none':'';
   for(const b of this.toolbar.querySelectorAll('[data-panel]'))b.setAttribute('aria-pressed',String(!this.aside.hidden&&b.dataset.panel===this.active));
-  if(this.aside.hidden)return;
+  this.divider.style.display=this.aside.hidden?'none':'';if(this.aside.hidden)return;
   if(p.type==='cards'){
    const holder=el('div');holder.className='cards';this.aside.append(holder);
    try{const helpers=await window.loadCardHelpers();if(token!==this.panelGeneration)return;for(const cfg of p.cards||[]){const card=helpers.createCardElement(cfg);this.childrenCards.push(card);if(this._hass)card.hass=this._hass;holder.append(card);}}catch(e){holder.textContent=e.message;}return;
@@ -100,11 +108,22 @@ class DaylightPlus extends HTMLElement {
     recipes=enriched.filter(x=>!chosen||x.names.some(n=>n.toLowerCase()===chosen.toLowerCase())).map(x=>x.r);
    }
    list.replaceChildren();status.textContent=recipes.length+' recipes. Drag or select a recipe, then tap a date.';
-   for(const recipe of recipes){if(!recipe.id&&!recipe.slug)continue;const b=el('button',recipe.name||recipe.slug||recipe.id);b.className='recipe';b.draggable=true;b.onclick=()=>{this.selected=recipe;status.textContent='Selected '+b.textContent+' — tap a calendar date';};b.ondragstart=e=>{this.dragRecipe=recipe;e.dataTransfer.setData('text/plain',recipe.id||recipe.slug);e.dataTransfer.effectAllowed='copy';};b.ondragend=()=>{this.dragRecipe=null;};list.append(b);}
+   for(const recipe of recipes){if(!recipe.id&&!recipe.slug)continue;const b=el('button',recipe.name||recipe.slug||recipe.id);b.className='recipe';b.draggable=true;b.onclick=()=>{this.selected=recipe;status.textContent='Selected '+b.textContent+' — tap a calendar date';};b.ondragstart=e=>{this.dragRecipe=recipe;e.dataTransfer.setData('text/plain',recipe.id||recipe.slug);e.dataTransfer.effectAllowed='copy';};b.ondragend=()=>{this.dragRecipe=null;};const row=el('div');row.className='recipe-row';const img=this.recipeImage(recipe,p);if(img)b.prepend(img);const info=el('button','ⓘ');info.title='Recipe details';info.setAttribute('aria-label','Details for '+recipe.name);info.onclick=()=>this.recipeDetails(recipe,p);row.append(b,info);list.append(row);}
   }catch(e){if(id===seq&&token===this.panelGeneration)status.textContent=String(e.message||e);}};
   search.oninput=()=>{clearTimeout(timer);timer=setTimeout(load,500);};category.onchange=load;const refresh=el('button','Refresh recipes');refresh.onclick=load;controls.append(refresh);load();
  }
- async editMeal(event,p){
+ recipeImage(recipe,p){
+  if(!p.mealie_url)return null;
+  const id=[recipe.id,recipe.recipe_id,recipe.recipeId,recipe.uuid].find(v=>typeof v==='string'&&/^[0-9a-f-]{36}$/i.test(v));if(!id)return null;
+  const img=el('img');img.alt='';img.loading='lazy';img.src=p.mealie_url.replace(/\/$/,'')+'/api/media/recipes/'+encodeURIComponent(id)+'/images/min-original.webp';img.onerror=()=>img.remove();return img;
+ }
+ async recipeDetails(recipe,p){
+  const d=el('dialog');d.style.cssText='max-width:min(620px,85vw);max-height:80vh;overflow:auto;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:12px;padding:20px';const close=el('button','Close');close.onclick=()=>d.close();const body=el('div','Loading recipe…');d.append(close,body);this.shadowRoot.append(d);d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();
+  try{const res=await this._hass.callWS({type:'call_service',domain:'mealie',service:'get_recipe',service_data:{config_entry_id:p.config_entry_id,recipe_id:String(recipe.slug||recipe.id)},return_response:true});const data=res?.response??res;const r=data.recipe??data;body.replaceChildren(el('h2',r.name||recipe.name));const img=this.recipeImage(r,p);if(img){img.src=img.src.replace('min-original.webp','original.webp');img.style.cssText='max-width:100%;max-height:280px;object-fit:contain';body.append(img);}body.append(el('p',[r.recipe_yield??r.recipeYield,r.total_time??r.totalTime].filter(Boolean).join(' · ')),el('p',r.description||''));for(const [title,items] of [['Ingredients',r.recipe_ingredient??r.recipeIngredient??r.ingredients],['Instructions',r.recipe_instructions??r.recipeInstructions??r.instructions]]){body.append(el('h3',title));const list=el(title==='Ingredients'?'ul':'ol');for(const item of Array.isArray(items)?items:[]){const value=typeof item==='string'?item:item.display??item.text??item.note??item.title??'';list.append(el('li',value));}body.append(list);}}
+  catch(e){body.textContent=String(e.message||e);}
+ }
+ disconnectedCallback(){this.dragObserver?.disconnect();}
+ async editMeal(event,p,targetDate){
   if(this.mealDialog?.open)return;
   const dialog=el('dialog');this.mealDialog=dialog;
   dialog.style.cssText='background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:14px;padding:20px;width:min(420px,85vw)';
@@ -115,7 +134,7 @@ class DaylightPlus extends HTMLElement {
    const raw=event.start?.date??event.start?.dateTime??event.start;
    const date=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw:localDate(raw);
    const result=await call('get_mealplan',{start_date:date,end_date:date});
-   const entityType=p.calendar_meal_types?.[event.entityId]??types.find(t=>event.entityId.endsWith('_'+t));
+   const entityType=p.calendar_meal_types?.[event.entityId]??types.find(t=>new RegExp('_'+t+'(?:_\\d+)?;
    if(!entityType)throw Error('Configure calendar_meal_types for '+event.entityId);
    const matches=(result.mealplan||[]).filter(m=>String(m.entry_type??m.entryType).toLowerCase()===entityType&&(m.recipe?.name??m.title??'No recipe')===event.summary);
    if(!matches.length)throw Error('No matching Mealie meal plan found');
@@ -124,7 +143,7 @@ class DaylightPlus extends HTMLElement {
    if(missing.length)throw Error('Meal plan ID unavailable. Fields: '+Object.keys(missing[0]).join(', ')+' | ID fields: '+JSON.stringify(Object.fromEntries(Object.entries(missing[0]).filter(([k,v])=>/id/i.test(k)&&typeof v!=='object'))));
    const picker=el('select');picker.append(new Option('Select meal entry',''));for(const m of matches)picker.append(new Option((m.recipe?.name??m.title)+' — ID '+planId(m),String(planId(m))));
    if(matches.length===1)picker.value=String(planId(matches[0]));
-   const dateInput=el('input');dateInput.type='date';dateInput.value=date;
+   const dateInput=el('input');dateInput.type='date';dateInput.value=targetDate||date;
    const type=el('select');for(const t of types)type.append(new Option(t,t));type.value=entityType;
    const save=el('button','Save changes'),remove=el('button','Remove meal'),controls=el('div');controls.className='controls';controls.append(picker,dateInput,type,save,remove);dialog.insertBefore(controls,close);
    status.textContent=matches.length>1?'Multiple matching meals: choose the exact meal ID.':'Edit date or meal type.';
@@ -186,3 +205,86 @@ class DaylightPlus extends HTMLElement {
  }
 }
 if(!customElements.get('daylight-calendar-plus-card')){customElements.define('daylight-calendar-plus-card',DaylightPlus);window.customCards=window.customCards||[];window.customCards.push({type:'daylight-calendar-plus-card',name:'Daylight Calendar Plus',description:'Daylight with configurable sidebar panels',preview:false});}
+).test(event.entityId));
+   if(!entityType)throw Error('Configure calendar_meal_types for '+event.entityId);
+   const matches=(result.mealplan||[]).filter(m=>String(m.entry_type??m.entryType).toLowerCase()===entityType&&(m.recipe?.name??m.title??'No recipe')===event.summary);
+   if(!matches.length)throw Error('No matching Mealie meal plan found');
+   const planId=m=>[m.mealplan_id,m.meal_plan_id,m.mealplanId,m.mealPlanId,m.id].find(v=>v!=null&&/^\d+$/.test(String(v))&&Number(v)>0);
+   const missing=matches.filter(m=>planId(m)==null);
+   if(missing.length)throw Error('Meal plan ID unavailable. Fields: '+Object.keys(missing[0]).join(', ')+' | ID fields: '+JSON.stringify(Object.fromEntries(Object.entries(missing[0]).filter(([k,v])=>/id/i.test(k)&&typeof v!=='object'))));
+   const picker=el('select');picker.append(new Option('Select meal entry',''));for(const m of matches)picker.append(new Option((m.recipe?.name??m.title)+' — ID '+planId(m),String(planId(m))));
+   if(matches.length===1)picker.value=String(planId(matches[0]));
+   const dateInput=el('input');dateInput.type='date';dateInput.value=targetDate||date;
+   const type=el('select');for(const t of types)type.append(new Option(t,t));type.value=entityType;
+   const save=el('button','Save changes'),remove=el('button','Remove meal'),controls=el('div');controls.className='controls';controls.append(picker,dateInput,type,save,remove);dialog.insertBefore(controls,close);
+   status.textContent=matches.length>1?'Multiple matching meals: choose the exact meal ID.':'Edit date or meal type.';
+   const mutate=async(del)=>{
+    const m=matches.find(x=>String(planId(x))===picker.value);if(!m||planId(m)==null){status.textContent='Select a valid meal entry';return;}
+    if(del&&!window.confirm('Remove this scheduled meal?'))return;
+    if(!del&&(!dateInput.value||!type.value)){status.textContent='Date and meal type required';return;}
+    save.disabled=remove.disabled=close.disabled=true;
+    try{
+     if(del)await call('delete_mealplan',{mealplan_id:planId(m)},false);
+     else{
+      const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+      const recipeUuid=r=>[r?.id,r?.recipe_id,r?.recipeId,r?.uuid].find(uuid);
+      let rid=[m.recipe_id,m.recipeId,recipeUuid(m.recipe)].find(uuid);
+      if(m.recipe&&!rid){const d=await call('get_recipe',{recipe_id:m.recipe.slug});rid=recipeUuid(d.recipe??d);}
+      if(m.recipe&&!rid)throw Error('Cannot resolve recipe UUID');
+      await call('update_mealplan',{mealplan_id:planId(m),date:dateInput.value,entry_type:type.value,...(rid?{recipe_id:String(rid)}:{note_title:m.title||event.summary,note_text:m.description||''})});
+     }
+     status.textContent='Meal saved. Refreshing calendar…';
+     save.disabled=remove.disabled=true;
+     try{if(p.calendar_entities?.length)await this._hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch(e){console.warn(e);}
+     try{await this.calendar.updateEvents({preserveScroll:true,renderAfterFetch:true});const cal=this.calendar;setTimeout(()=>{if(this.isConnected&&this.calendar===cal)cal.updateEvents({preserveScroll:true,renderAfterFetch:true}).catch(console.warn);},2500);dialog.close();}catch(e){status.textContent='Meal saved; calendar refresh failed: '+e.message;}
+    }catch(e){status.textContent=String(e.message||e);save.disabled=remove.disabled=false;}finally{close.disabled=false;}
+   };
+   save.onclick=()=>mutate(false);remove.onclick=()=>mutate(true);
+  }catch(e){status.textContent=String(e.message||e);}
+ }
+ async schedule(recipe,date){
+  if(this.saving)return;
+  const p=this.mealPanel,status=this.status,mealType=this.mealType.value,hass=this._hass;
+  let stage='recipe lookup',recipeId='';
+  this.saving=true;
+  try{
+   status.textContent='Resolving '+(recipe.name||recipe.slug)+'…';
+   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+   const candidates=r=>[r?.id,r?.recipe_id,r?.recipeId,r?.uuid].filter(x=>typeof x==='string').find(x=>uuid.test(x.trim()))?.trim();
+   recipeId=candidates(recipe);
+   if(!recipeId){
+    const reply=await hass.callWS({type:'call_service',domain:'mealie',service:'get_recipe',service_data:{config_entry_id:p.config_entry_id,recipe_id:String(recipe.slug||recipe.id).trim()},return_response:true});
+    const response=reply?.response??reply;
+    const detail=response?.recipe??response;
+    recipeId=candidates(detail);
+    if(!recipeId)throw Error('Recipe details did not contain a UUID. Fields: '+Object.keys(detail||{}).join(', '));
+   }
+   stage='meal creation';
+   status.textContent='Scheduling '+(recipe.name||recipe.slug)+'…';
+   await hass.callWS({type:'call_service',domain:'mealie',service:'set_mealplan',service_data:{config_entry_id:p.config_entry_id,date,entry_type:mealType,recipe_id:recipeId},return_response:true});
+   status.textContent='Scheduled for '+date+'. Refreshing calendar…';
+   const calendar=this.calendar;
+   try{if(p.calendar_entities?.length)await hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch(e){console.warn('Daylight Plus entity update',e);}
+   try{
+    if(typeof calendar?.updateEvents!=='function')throw Error('Installed Daylight version does not expose updateEvents');
+    await calendar.updateEvents({preserveScroll:true,renderAfterFetch:true});
+    status.textContent='Scheduled for '+date+'. Calendar refresh requested.';
+    setTimeout(async()=>{if(this.isConnected&&this.calendar===calendar){try{await calendar.updateEvents({preserveScroll:true,renderAfterFetch:true});}catch(e){console.warn('Daylight Plus follow-up refresh',e);}}},2500);
+   }catch(e){status.textContent='Scheduled for '+date+'. Calendar refresh failed: '+String(e.message||e);}
+  }catch(e){status.textContent='Scheduling failed ('+stage+'): '+String(e.message||e)+'\nDate: '+date+' | Meal: '+mealType+' | Recipe: '+String(recipe.slug||recipe.id||'')+' | UUID: '+(recipeId||'not resolved');}
+  finally{this.saving=false;}
+ }
+}
+if(!customElements.get('daylight-calendar-plus-card')){customElements.define('daylight-calendar-plus-card',DaylightPlus);window.customCards=window.customCards||[];window.customCards.push({type:'daylight-calendar-plus-card',name:'Daylight Calendar Plus',description:'Daylight with configurable sidebar panels',preview:false});}
+
+class DaylightPlusEditor extends HTMLElement{
+ constructor(){super();this.attachShadow({mode:'open'});}
+ setConfig(c){this.config=c;this.render();}
+ set hass(h){this._hass=h;}
+ render(){const root=this.shadowRoot;root.replaceChildren();const c=this.config||{},side=c.sidebar||{};const field=(label,value,change,options)=>{const wrap=el('label',label);wrap.style.cssText='display:grid;gap:5px;margin:12px 0';const input=el(options?'select':'input');if(options)for(const o of options)input.append(new Option(o,o));input.value=value??'';input.onchange=()=>change(input.value);wrap.append(input);root.append(wrap);};
+ const emit=next=>{this.config=next;this.dispatchEvent(new CustomEvent('config-changed',{detail:{config:next},bubbles:true,composed:true}));};
+ const updateSide=(k,v)=>emit({...this.config,sidebar:{...this.config.sidebar,[k]:v}});
+ field('Sidebar position',side.position||'right',v=>updateSide('position',v),['right','left']);field('Sidebar width (%)',parseFloat(side.width)||30,v=>updateSide('width',Math.max(20,Math.min(50,Number(v)||30))+'%'));field('Remember sidebar',side.remember===false?'no':'yes',v=>updateSide('remember',v==='yes'),['yes','no']);field('Default panel',side.default_panel||side.panels?.[0]?.id,v=>updateSide('default_panel',v),(side.panels||[]).map(p=>p.id));field('Calendar title',c.calendar?.title||'',v=>emit({...this.config,calendar:{...this.config.calendar,title:v}}));
+ for(const [i,p] of (side.panels||[]).entries()){if(p.type!=='meal_planner')continue;const update=(k,v)=>{const panels=[...this.config.sidebar.panels];panels[i]={...panels[i],[k]:v};updateSide('panels',panels);};root.append(el('h3',p.title||p.id));field('Mealie URL (for images)',p.mealie_url||'',v=>update('mealie_url',v));field('Mealie config entry ID',p.config_entry_id||'',v=>update('config_entry_id',v));field('Default meal type',p.default_meal_type||'dinner',v=>update('default_meal_type',v),types);field('Meal calendar entities (comma separated)',(p.calendar_entities||[]).join(', '),v=>update('calendar_entities',v.split(',').map(x=>x.trim()).filter(Boolean)));}root.append(el('p','Use YAML mode for nested calendar settings, custom cards and panel structure. Existing settings are preserved.'));}
+}
+if(!customElements.get('daylight-plus-editor'))customElements.define('daylight-plus-editor',DaylightPlusEditor);
