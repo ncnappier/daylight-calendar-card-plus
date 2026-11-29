@@ -77,8 +77,15 @@ class DaylightPlus extends HTMLElement {
    stage='meal creation';
    status.textContent='Scheduling '+(recipe.name||recipe.slug)+'…';
    await hass.callWS({type:'call_service',domain:'mealie',service:'set_mealplan',service_data:{config_entry_id:p.config_entry_id,date,entry_type:mealType,recipe_id:recipeId},return_response:true});
-   status.textContent='Scheduled for '+date+'. Calendar updates on its next refresh.';
-   if(p.calendar_entities?.length)try{await hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch{}
+   status.textContent='Scheduled for '+date+'. Refreshing calendar…';
+   const calendar=this.calendar;
+   try{if(p.calendar_entities?.length)await hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch(e){console.warn('Daylight Plus entity update',e);}
+   try{
+    if(typeof calendar?.updateEvents!=='function')throw Error('Installed Daylight version does not expose updateEvents');
+    await calendar.updateEvents({preserveScroll:true,renderAfterFetch:true});
+    status.textContent='Scheduled for '+date+'. Calendar refresh requested.';
+    setTimeout(async()=>{if(this.isConnected&&this.calendar===calendar){try{await calendar.updateEvents({preserveScroll:true,renderAfterFetch:true});}catch(e){console.warn('Daylight Plus follow-up refresh',e);}}},2500);
+   }catch(e){status.textContent='Scheduled for '+date+'. Calendar refresh failed: '+String(e.message||e);}
   }catch(e){status.textContent='Scheduling failed ('+stage+'): '+String(e.message||e)+'\nDate: '+date+' | Meal: '+mealType+' | Recipe: '+String(recipe.slug||recipe.id||'')+' | UUID: '+(recipeId||'not resolved');}
   finally{this.saving=false;}
  }
