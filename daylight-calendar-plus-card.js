@@ -19,7 +19,7 @@ class DaylightPlus extends HTMLElement {
   const layout=el('div');layout.className='layout';layout.style.flexDirection=this.side.position==='left'?'row-reverse':'row';this.layout=layout;
   const main=el('div');main.className='calendar';const aside=el('aside');aside.className='side';this.aside=aside;
   aside.style.width=Math.max(20,Math.min(50,parseFloat(this.side.width)||30))+'%';
-  layout.append(main,aside);this.shadowRoot.append(css,toolbar,layout);const debug=el('div','Daylight Plus r9 | Calendar clicks: 0 | Waiting for calendar');debug.className='status';toolbar.append(debug);let clicks=0;
+  layout.append(main,aside);this.shadowRoot.append(css,toolbar,layout);const debug=el('div','Daylight Plus r10 | Calendar clicks: 0 | Waiting for calendar');debug.className='status';toolbar.append(debug);let clicks=0;
   for(const p of this.panels){const b=el('button',p.title||p.id);b.onclick=()=>{this.active=p.id;this.showPanel();};b.dataset.panel=p.id;toolbar.append(b);}
   const hide=el('button','Hide sidebar');hide.onclick=()=>{this.active=null;this.showPanel();};toolbar.append(hide);
   try{
@@ -36,18 +36,18 @@ class DaylightPlus extends HTMLElement {
    const route=event=>{
     const sources=event?.sourceEvents?.length?event.sourceEvents:[event];
     const matches=sources.map(e=>({e,p:mealPanelFor(e)})).filter(x=>x.p);
-    if(matches.length===1&&sources.length===1){const {e,p}=matches[0];debug.textContent='Daylight Plus r9 | Calendar clicks: '+clicks+' | Matched '+entityOf(e);this.editMeal({...e,entityId:entityOf(e)},p).catch(err=>{debug.textContent='Daylight Plus r9 | Editor error: '+String(err.message||err);});return true;}
+    if(matches.length===1&&sources.length===1){const {e,p}=matches[0];debug.textContent='Daylight Plus r10 | Calendar clicks: '+clicks+' | Matched '+entityOf(e);this.editMeal({...e,entityId:entityOf(e)},p).catch(err=>{debug.textContent='Daylight Plus r10 | Editor error: '+String(err.message||err);});return true;}
     const diagnostic='Event: '+String(event?.summary||'')+' | Calendar: '+String(entityOf(event)||'unknown')+' | Sources: '+sources.map(e=>String(entityOf(e)||'unknown')).join(', ')+' | Configured meal calendars: '+this.panels.filter(p=>p.type==='meal_planner').flatMap(p=>[...(p.calendar_entities||[]),...Object.keys(p.calendar_meal_types||{})]).join(', ');
-    this.eventDiagnostic.textContent='Daylight Plus r9 | Calendar clicks: '+clicks+' | '+diagnostic;console.info('Daylight Plus event routing',diagnostic);
+    this.eventDiagnostic.textContent='Daylight Plus r10 | Calendar clicks: '+clicks+' | '+diagnostic;console.info('Daylight Plus event routing',diagnostic);
     return false;
    };
-   this.eventDiagnostic=debug;debug.textContent='Daylight Plus r9 | Calendar clicks: 0 | Editor hook: '+typeof calendar.showEventModal;
+   this.eventDiagnostic=debug;debug.textContent='Daylight Plus r10 | Calendar clicks: 0 | Editor hook: '+typeof calendar.showEventModal;
    if(typeof calendar.showEventModal==='function'){
     const original=calendar.showEventModal.bind(calendar);
     calendar.showEventModal=(event,...args)=>{if(!route(event))return original(event,...args);};
    }
    const intercept=e=>{
-    debug.textContent='Daylight Plus r9 | Calendar clicks: '+(++clicks)+' | '+e.type+' | Path: '+e.composedPath().map(n=>n?.tagName||n?.nodeName||'').filter(Boolean).slice(0,12).join(' > ');
+    debug.textContent='Daylight Plus r10 | Calendar clicks: '+(++clicks)+' | '+e.type+' | Path: '+e.composedPath().map(n=>n?.tagName||n?.nodeName||'').filter(Boolean).slice(0,12).join(' > ');
     const node=e.composedPath().find(n=>n?.getAttribute?.('data-event'));
     if(!node)return;
     let event;try{event=JSON.parse(node.getAttribute('data-event'));}catch{return;}
@@ -119,24 +119,29 @@ class DaylightPlus extends HTMLElement {
    if(!entityType)throw Error('Configure calendar_meal_types for '+event.entityId);
    const matches=(result.mealplan||[]).filter(m=>String(m.entry_type??m.entryType).toLowerCase()===entityType&&(m.recipe?.name??m.title??'No recipe')===event.summary);
    if(!matches.length)throw Error('No matching Mealie meal plan found');
-   const picker=el('select');picker.append(new Option('Select meal entry',''));for(const m of matches)picker.append(new Option((m.recipe?.name??m.title)+' — ID '+m.id,String(m.id)));
-   if(matches.length===1)picker.value=String(matches[0].id);
+   const planId=m=>[m.mealplan_id,m.meal_plan_id,m.mealplanId,m.mealPlanId,m.id].find(v=>v!=null&&/^\d+$/.test(String(v))&&Number(v)>0);
+   const missing=matches.filter(m=>planId(m)==null);
+   if(missing.length)throw Error('Meal plan ID unavailable. Fields: '+Object.keys(missing[0]).join(', ')+' | ID fields: '+JSON.stringify(Object.fromEntries(Object.entries(missing[0]).filter(([k,v])=>/id/i.test(k)&&typeof v!=='object'))));
+   const picker=el('select');picker.append(new Option('Select meal entry',''));for(const m of matches)picker.append(new Option((m.recipe?.name??m.title)+' — ID '+planId(m),String(planId(m))));
+   if(matches.length===1)picker.value=String(planId(matches[0]));
    const dateInput=el('input');dateInput.type='date';dateInput.value=date;
    const type=el('select');for(const t of types)type.append(new Option(t,t));type.value=entityType;
    const save=el('button','Save changes'),remove=el('button','Remove meal'),controls=el('div');controls.className='controls';controls.append(picker,dateInput,type,save,remove);dialog.insertBefore(controls,close);
    status.textContent=matches.length>1?'Multiple matching meals: choose the exact meal ID.':'Edit date or meal type.';
    const mutate=async(del)=>{
-    const m=matches.find(x=>String(x.id)===picker.value);if(!m||m.id==null){status.textContent='Select a valid meal entry';return;}
+    const m=matches.find(x=>String(planId(x))===picker.value);if(!m||planId(m)==null){status.textContent='Select a valid meal entry';return;}
     if(del&&!window.confirm('Remove this scheduled meal?'))return;
     if(!del&&(!dateInput.value||!type.value)){status.textContent='Date and meal type required';return;}
     save.disabled=remove.disabled=close.disabled=true;
     try{
-     if(del)await call('delete_mealplan',{mealplan_id:m.id},false);
+     if(del)await call('delete_mealplan',{mealplan_id:planId(m)},false);
      else{
-      let rid=m.recipe_id??m.recipeId??m.recipe?.id??m.recipe?.recipe_id;
-      if(m.recipe&&!rid){const d=await call('get_recipe',{recipe_id:m.recipe.slug});rid=d.recipe?.id??d.recipe?.recipe_id??d.recipe?.recipeId;}
+      const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+      const recipeUuid=r=>[r?.id,r?.recipe_id,r?.recipeId,r?.uuid].find(uuid);
+      let rid=[m.recipe_id,m.recipeId,recipeUuid(m.recipe)].find(uuid);
+      if(m.recipe&&!rid){const d=await call('get_recipe',{recipe_id:m.recipe.slug});rid=recipeUuid(d.recipe??d);}
       if(m.recipe&&!rid)throw Error('Cannot resolve recipe UUID');
-      await call('update_mealplan',{mealplan_id:m.id,date:dateInput.value,entry_type:type.value,...(rid?{recipe_id:String(rid)}:{note_title:m.title||event.summary,note_text:m.description||''})});
+      await call('update_mealplan',{mealplan_id:planId(m),date:dateInput.value,entry_type:type.value,...(rid?{recipe_id:String(rid)}:{note_title:m.title||event.summary,note_text:m.description||''})});
      }
      status.textContent='Meal saved. Refreshing calendar…';
      save.disabled=remove.disabled=true;
