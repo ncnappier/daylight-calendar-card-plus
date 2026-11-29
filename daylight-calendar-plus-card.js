@@ -59,8 +59,8 @@ class DaylightPlus extends HTMLElement {
  }
  async schedule(recipe,date){
   if(this.saving)return;const p=this.mealPanel,status=this.status;this.saving=true;
-  try{status.textContent='Scheduling '+(recipe.name||recipe.slug)+'…';await this._hass.callService('mealie','set_mealplan',{config_entry_id:p.config_entry_id,date,entry_type:this.mealType.value,recipe_id:recipe.id||recipe.slug});status.textContent='Scheduled for '+date+'. Calendar updates on its next refresh.';if(p.calendar_entities?.length)try{await this._hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch{}}
-  catch(e){status.textContent='Scheduling failed: '+String(e.message||e);}finally{this.saving=false;}
+  try{status.textContent='Scheduling '+(recipe.name||recipe.slug)+'…';await this._hass.callWS({type:'call_service',domain:'mealie',service:'set_mealplan',service_data:{config_entry_id:p.config_entry_id,date,entry_type:this.mealType.value,recipe_id:String(recipe.slug||recipe.id).trim()},return_response:true});status.textContent='Scheduled for '+date+'. Calendar updates on its next refresh.';if(p.calendar_entities?.length)try{await this._hass.callService('homeassistant','update_entity',{entity_id:p.calendar_entities});}catch{}}
+  catch(e){status.textContent='Scheduling failed: '+String(e.message||e)+'\nDate: '+date+' | Meal: '+this.mealType.value+' | Recipe: '+String(recipe.slug||recipe.id).trim()+' | ID: '+String(recipe.id||'');}finally{this.saving=false;}
  }
 }
 if(!customElements.get('daylight-calendar-plus-card')){customElements.define('daylight-calendar-plus-card',DaylightPlus);window.customCards=window.customCards||[];window.customCards.push({type:'daylight-calendar-plus-card',name:'Daylight Calendar Plus',description:'Daylight with configurable sidebar panels',preview:false});}
